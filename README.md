@@ -1,4 +1,4 @@
-> **Unfinished.** 6 of 8 tasks are done. The build stopped at: task 7, "Harden mobile microphone use and error states". Some parts may not work yet.
+> **Unfinished.** 7 of 8 tasks are done. The build stopped at: task 8, "Write README and project description". Some parts may not work yet.
 
 # Fillup say
 

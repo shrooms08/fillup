@@ -23,6 +23,7 @@ export type FlowEvent =
   | { type: "change" }
   | { type: "working" }
   | { type: "heard"; value: string | null; notice?: string }
+  | { type: "error"; notice: string } // a failed call: nothing is kept or guessed
   | { type: "confirm" }
   | { type: "review"; id: string } // from the Check step: ask this one answer again
   | { type: "back" }; // from a review: go back to the Check step, keeping the old answer
@@ -115,6 +116,11 @@ export function flowReducer(state: FlowState, event: FlowEvent): FlowState {
         };
       }
       return { ...state, phase: "confirm", pending: event.value, replay: state.replay + 1, notice: null };
+
+    case "error":
+      // Keeps every earlier answer and any answer waiting for a yes. Asks nothing new, so no replay.
+      if (state.phase === "confirm") return { ...state, notice: event.notice };
+      return { ...state, phase: "asking", pending: null, notice: event.notice };
 
     case "confirm":
       if (state.phase !== "confirm" || state.pending === null) return state;

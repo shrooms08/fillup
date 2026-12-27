@@ -2,15 +2,27 @@
 // The Fill screen: the sample form, one highlighted box and one big mic.
 // Asks each field aloud in Hindi, takes the answer by voice, formats it with the
 // chat step, reads it back, and keeps it only after a tap on "Yes".
+// A failed call shows a plain message and a Try again button; earlier answers are kept.
 import { useEffect, useReducer, useRef, useState } from "react";
 import "./fill.css";
 import { MAX_BROWSER_SECONDS } from "../../lib/sarvam-config";
 import type { LanguageOption } from "../../lib/languages";
-import { SAMPLE_FIELDS, ASKED_FIELDS, SAMPLE_FORM_TITLE } from "../../lib/sample-form";
-import { flowReducer, initialFlow, type FlowState } from "../../lib/fill-flow";
+import { SAMPLE_FIELDS, ASKED_FIELDS, SAMPLE_FORM_TITLE, type SampleField } from "../../lib/sample-form";
+import { flowReducer, initialFlow, type FlowEvent, type FlowState } from "../../lib/fill-flow";
 import { detectCommand } from "../../lib/voice-command";
 import { readbackLineHi } from "../../lib/answer-format";
 import { pickRecordingMime, baseMimeType, fileExtensionFor } from "../../lib/recorder";
+import { callProxy, CallTimeoutError } from "../../lib/call-proxy";
+import {
+  BROWSER_NO_RECORD_NOTICE,
+  EMPTY_RECORDING_NOTICE,
+  NETWORK_NOTICE,
+  RECORDING_FAILED_NOTICE,
+  STT_FAILED_NOTICE,
+  STT_TIMEOUT_NOTICE,
+  micErrorNotice,
+  needsNewRecording,
+} from "../../lib/mic-errors";
 import { formatAnswer } from "./format-answer";
 import CheckPanel from "./check-panel";
 
@@ -19,6 +31,7 @@ type MicStatus = "idle" | "recording" | "working";
 type TtsReply = { demo: boolean; audio_base64: string; mime_type: string };
 type SttReply = { demo?: boolean; original: string | null; english: string | null; error?: string };
 type Heard = { original: string | null; english: string | null };
+type Retry = { run: () => void };
 
 const TYPE_SPEED_MS = 60;
 
@@ -31,6 +44,8 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   const [heardValue, setHeardValue] = useState<string | null>(null);
   const [heardDemo, setHeardDemo] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // "Try again" for the current notice, or null when there is nothing to retry.
+  const [retry, setRetry] = useState<Retry | null>(null);
   // The pending answer typed into the highlighted box, one letter at a time.
   const [typed, setTyped] = useState("");
   // Boxes confirmed on the Check step. Changing a box clears its confirmation.
@@ -42,6 +57,8 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The last recording, kept in memory only, so a failed upload can be sent again.
+  const lastRecordingRef = useRef<{ blob: Blob; type: string } | null>(null);
 
   const active = state.phase === "finished" ? null : ASKED_FIELDS[state.index];
 
@@ -89,16 +106,37 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     return () => clearInterval(id);
   }, [state.phase, state.pending]);
 
+  // Every flow action goes through here: any earlier "Try again" no longer applies.
+  function send(event: FlowEvent) {
+    setRetry(null);
+    setNotice(null);
+    dispatch(event);
+  }
+
+  // Shows a plain message with a Try again button (when retryRun is given).
+  // The flow keeps every earlier answer and asks nothing new.
+  function showError(text: string, retryRun: (() => void) | null, flowToo = true) {
+    if (flowToo) send({ type: "error", notice: text });
+    setNotice(text);
+    setRetry(retryRun ? { run: retryRun } : null);
+  }
+
   async function speakLine(text: string) {
     setSpeak({ status: "loading", demo: false });
     try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, language_code: language.sarvamCode }),
-      });
-      if (!res.ok) throw new Error("tts failed");
-      const data = (await res.json()) as TtsReply;
+      const data = await callProxy(
+        "tts",
+        "/api/tts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, language_code: language.sarvamCode }),
+        },
+        async (res) => {
+          if (!res.ok) throw new Error("tts failed");
+          return (await res.json()) as TtsReply;
+        },
+      );
       const audio = new Audio(`data:${data.mime_type};base64,${data.audio_base64}`);
       audio.onended = () => setSpeak({ status: "done", demo: data.demo });
       audioRef.current = audio;
@@ -122,39 +160,65 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
       audio.play().catch(() => setSpeak((s) => ({ status: "error", demo: s.demo })));
       return;
     }
-    dispatch({ type: "repeat" });
+    send({ type: "repeat" });
   }
 
+  // Starts a recording. Called by the mic button and by Try again.
   async function startRecording() {
     setNotice(null);
+    setRetry(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setNotice("This browser cannot record here. Open this page in Chrome or Safari over https.");
+      showError(BROWSER_NO_RECORD_NOTICE, retryMic, false);
       return;
     }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setNotice("The microphone is blocked. Allow it for this page in your browser settings, then tap the microphone again.");
+    } catch (err) {
+      showError(micErrorNotice(err), retryMic, false);
       return;
     }
     const mime = pickRecordingMime();
-    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      showError(RECORDING_FAILED_NOTICE, retryMic, false);
+      return;
+    }
     streamRef.current = stream;
     recorderRef.current = recorder;
     chunksRef.current = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data);
     };
+    recorder.onerror = () => {
+      if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
+      stream.getTracks().forEach((t) => t.stop());
+      setMic("idle");
+      showError(RECORDING_FAILED_NOTICE, retryMic, false);
+    };
     recorder.onstop = () => {
+      if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
       stream.getTracks().forEach((t) => t.stop());
       const type = baseMimeType(recorder.mimeType || mime || "");
-      void sendRecording(new Blob(chunksRef.current, { type }), type);
+      const blob = new Blob(chunksRef.current, { type });
+      if (blob.size === 0) {
+        setMic("idle");
+        showError(EMPTY_RECORDING_NOTICE, retryMic, false);
+        return;
+      }
+      void sendRecording(blob, type);
     };
     recorder.start();
     setMic("recording");
     // Sarvam refuses anything over 30 seconds, so stop a little before that.
     stopTimerRef.current = setTimeout(stopRecording, MAX_BROWSER_SECONDS * 1000);
+  }
+
+  function retryMic() {
+    void startRecording();
   }
 
   function stopRecording() {
@@ -163,21 +227,41 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     if (recorder && recorder.state !== "inactive") recorder.stop();
   }
 
+  // Sends the same recording again (after a timeout or a dropped connection).
+  function resendLast() {
+    const last = lastRecordingRef.current;
+    if (last) void sendRecording(last.blob, last.type);
+    else retryMic();
+  }
+
   async function sendRecording(blob: Blob, type: string) {
+    lastRecordingRef.current = { blob, type };
     setMic("working");
+    setHeard(null);
+    setHeardValue(null);
     const form = new FormData();
     form.append("file", new File([blob], `answer.${fileExtensionFor(type)}`, { type }));
     form.append("language_code", language.sarvamCode);
     try {
-      const res = await fetch("/api/stt", { method: "POST", body: form });
-      const data = (await res.json()) as SttReply;
-      if (!res.ok) {
-        dispatch({ type: "heard", value: null, notice: data.error ?? "The answer could not be processed. Please try again." });
+      const reply = await callProxy(
+        "stt",
+        "/api/stt",
+        { method: "POST", body: form },
+        async (res) => ({
+          ok: res.ok,
+          status: res.status,
+          data: (await res.json().catch(() => ({}))) as SttReply,
+        }),
+      );
+      if (!reply.ok) {
+        // Too long or unsupported: record again. Other failures: send the same recording again.
+        showError(reply.data.error ?? STT_FAILED_NOTICE, needsNewRecording(reply.status) ? retryMic : resendLast);
       } else {
-        await handleAnswer(data);
+        await handleAnswer(reply.data);
       }
-    } catch {
-      dispatch({ type: "heard", value: null, notice: "No connection to the answer service. Please try again." });
+    } catch (err) {
+      const timedOut = err instanceof CallTimeoutError;
+      showError(timedOut ? STT_TIMEOUT_NOTICE : NETWORK_NOTICE, resendLast);
     }
     setMic("idle");
   }
@@ -195,17 +279,26 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
     const command = detectCommand([original, english]);
     if (command) {
-      dispatch({ type: command });
+      send({ type: command });
       return;
     }
     if (!english && !original) {
-      dispatch({ type: "heard", value: null });
+      send({ type: "heard", value: null });
       return;
     }
-    dispatch({ type: "working" });
-    const result = await formatAnswer(field, english ?? null, original ?? null, demo, language.sarvamCode);
+    await formatHeard(field, english ?? null, original ?? null, demo);
+  }
+
+  // Formats the heard answer for one box. A failed call offers Try again, never a guessed value.
+  async function formatHeard(field: SampleField, english: string | null, original: string | null, demo: boolean) {
+    send({ type: "working" });
+    const result = await formatAnswer(field, english, original, demo, language.sarvamCode);
+    if (result.notice) {
+      showError(result.notice, () => void formatHeard(field, english, original, demo));
+      return;
+    }
     setHeardValue(result.value);
-    dispatch({ type: "heard", value: result.value, notice: result.notice });
+    send({ type: "heard", value: result.value });
   }
 
   function confirmAnswer(id: string) {
@@ -221,8 +314,7 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     });
     setHeard(null);
     setHeardValue(null);
-    setNotice(null);
-    dispatch({ type: "review", id });
+    send({ type: "review", id });
   }
 
   function onMicClick() {
@@ -363,10 +455,10 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
                 Is this right? <span lang="hi" className="confirm-value">{state.pending}</span>
               </p>
               <div className="controls">
-                <button type="button" className="btn btn-primary" onClick={() => dispatch({ type: "confirm" })}>
+                <button type="button" className="btn btn-primary" onClick={() => send({ type: "confirm" })}>
                   Yes, that&apos;s right
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "change" })}>
+                <button type="button" className="btn btn-ghost" onClick={() => send({ type: "change" })}>
                   Change it
                 </button>
               </div>
@@ -375,21 +467,31 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
           {inFlow ? (
             <div className="controls">
-              <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "repeat" })} disabled={micDisabled}>
+              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "repeat" })} disabled={micDisabled}>
                 Repeat
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "skip" })} disabled={micDisabled}>
+              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "skip" })} disabled={micDisabled}>
                 Skip
               </button>
               {state.review ? (
-                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "back" })} disabled={micDisabled}>
+                <button type="button" className="btn btn-ghost" onClick={() => send({ type: "back" })} disabled={micDisabled}>
                   Back to check
                 </button>
               ) : null}
             </div>
           ) : null}
 
-          {shownNotice ? <p className="notice" role="alert">{shownNotice}</p> : null}
+          {shownNotice ? (
+            <div className="error-box" role="alert">
+              <p className="error-label">Check and try again</p>
+              <p className="error-text">{shownNotice}</p>
+              {retry ? (
+                <button type="button" className="btn btn-primary" onClick={retry.run} disabled={micDisabled}>
+                  Try again
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {heard ? (
             <dl className="answer-list">

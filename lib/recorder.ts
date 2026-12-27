@@ -4,6 +4,8 @@
 // The first recording format this browser supports, or undefined to use its default.
 export function pickRecordingMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
+  // Older iPhone browsers have MediaRecorder but no isTypeSupported: use their default format.
+  if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
   const options = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
   return options.find((mime) => MediaRecorder.isTypeSupported(mime));
 }
