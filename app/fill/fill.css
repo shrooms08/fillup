@@ -1,0 +1,108 @@
+/* Fill screen styles. Built on the theme tokens in theme/grayham-theme.css. */
+/* Devanagari (Hindi) font, so the Hindi question shows on every phone. */
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;600&display=swap");
+
+.fill-page { padding-top: var(--space-8); padding-bottom: var(--space-16); }
+
+.fill-top { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-8); }
+.fill-title { font-size: var(--text-2xl); margin: 0; }
+
+.fill-grid { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 800px) {
+  .fill-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+}
+
+.form-card .label { margin-bottom: var(--space-5); }
+.form-card .field { margin-bottom: var(--space-5); }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.field-head label { margin: 0; }
+
+.field-active .input {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-md);
+}
+.input[readonly] { cursor: default; }
+.field:not(.field-active) .input { color: var(--color-text-2); }
+
+.mic-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--space-3); }
+.mic-card > * { margin: 0; }
+.question-hi { font-family: 'Noto Sans Devanagari', var(--font-display), sans-serif; font-weight: 600; font-size: var(--text-xl); color: var(--color-text); margin-top: var(--space-2); }
+.status { font-size: var(--text-sm); color: var(--color-text-2); max-width: 40ch; min-height: 1.5em; }
+
+.mic-button {
+  width: 136px;
+  height: 136px;
+  margin: var(--space-6) 0 var(--space-2);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  box-shadow: var(--shadow-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+.mic-button:hover:not(:disabled) { background: var(--color-accent-hover); }
+.mic-button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.mic-button svg { width: 56px; height: 56px; }
+.mic-button[aria-pressed="true"] {
+  box-shadow: 0 0 0 8px var(--color-accent-soft), var(--shadow-md);
+  animation: mic-pulse 1.4s ease-in-out infinite;
+}
+.mic-label { font-family: var(--font-mono); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.14em; color: var(--color-text-2); }
+
+.notice { font-size: var(--text-sm); color: var(--color-danger); max-width: 42ch; }
+
+.answer-list {
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+  text-align: left;
+  display: grid;
+  gap: var(--space-1);
+}
+.answer-list dt { font-family: var(--font-mono); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.14em; color: var(--color-text-2); margin-top: var(--space-3); }
+.answer-list dt:first-child { margin-top: 0; }
+.answer-list dd { margin: 0; font-size: var(--text-base); color: var(--color-text); }
+.answer-list dd[lang="hi"] { font-family: 'Noto Sans Devanagari', var(--font-sans), sans-serif; }
+
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px var(--color-accent-soft), var(--shadow-md); }
+  50% { box-shadow: 0 0 0 12px transparent, var(--shadow-md); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-button[aria-pressed="true"] { animation: none; }
+}
+
+
+/* Task 3: controls, read-back confirmation and locked boxes. */
+.form-card .field .hint { margin: var(--space-2) 0 0; color: var(--color-text-2); }
+.form-foot { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--color-border); color: var(--color-text-2); }
+
+.controls { display: flex; flex-wrap: wrap; gap: var(--space-3); justify-content: center; }
+.mic-card .confirm-row {
+  width: 100%;
+  margin-top: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  display: grid;
+  gap: var(--space-4);
+}
+.confirm-text { font-size: var(--text-sm); color: var(--color-text-2); }
+.confirm-value {
+  display: block;
+  margin-top: var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.confirm-row .controls { justify-content: stretch; }
+.confirm-row .controls .btn { flex: 1 1 160px; }
+.mic-card .controls { margin: 0; }

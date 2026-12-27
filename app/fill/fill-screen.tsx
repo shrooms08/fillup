@@ -1,0 +1,406 @@
+"use client";
+// The Fill screen: the sample form, one highlighted box and one big mic.
+// Asks each field aloud in Hindi, takes the answer by voice, formats it with the
+// chat step, reads it back, and keeps it only after a tap on "Yes".
+import { useEffect, useReducer, useRef, useState } from "react";
+import "./fill.css";
+import { DEFAULT_TTS_LANGUAGE, MAX_BROWSER_SECONDS } from "../../lib/sarvam-config";
+import { SAMPLE_FIELDS, ASKED_FIELDS, SAMPLE_FORM_TITLE } from "../../lib/sample-form";
+import { flowReducer, initialFlow, type FlowState } from "../../lib/fill-flow";
+import { detectCommand } from "../../lib/voice-command";
+import { readbackLineHi } from "../../lib/answer-format";
+import { pickRecordingMime, baseMimeType, fileExtensionFor } from "../../lib/recorder";
+import { formatAnswer } from "./format-answer";
+import CheckPanel from "./check-panel";
+
+type SpeakStatus = "loading" | "playing" | "tap" | "done" | "error";
+type MicStatus = "idle" | "recording" | "working";
+type TtsReply = { demo: boolean; audio_base64: string; mime_type: string };
+type SttReply = { demo?: boolean; original: string | null; english: string | null; error?: string };
+type Heard = { original: string | null; english: string | null };
+
+const TYPE_SPEED_MS = 60;
+
+export default function FillScreen() {
+  const [state, dispatch] = useReducer(flowReducer, undefined, initialFlow);
+  const stateRef = useRef<FlowState>(state);
+  const [speak, setSpeak] = useState<{ status: SpeakStatus; demo: boolean }>({ status: "loading", demo: false });
+  const [mic, setMic] = useState<MicStatus>("idle");
+  const [heard, setHeard] = useState<Heard | null>(null);
+  const [heardValue, setHeardValue] = useState<string | null>(null);
+  const [heardDemo, setHeardDemo] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // The pending answer typed into the highlighted box, one letter at a time.
+  const [typed, setTyped] = useState("");
+  // Boxes confirmed on the Check step. Changing a box clears its confirmation.
+  const [confirmed, setConfirmed] = useState<Record<string, true>>({});
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastReplayRef = useRef(-1);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const active = state.phase === "finished" ? null : ASKED_FIELDS[state.index];
+
+  // Keep the latest flow state for the async answer handler.
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // Stop sound and the microphone when the screen closes.
+  useEffect(() => {
+    return () => {
+      stopTimerRef.current && clearTimeout(stopTimerRef.current);
+      audioRef.current?.pause();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  // Speak the current prompt whenever the flow asks for it (start, next field, repeat, read-back).
+  useEffect(() => {
+    if (lastReplayRef.current === state.replay) return;
+    lastReplayRef.current = state.replay;
+    const field = ASKED_FIELDS[state.index];
+    if (state.phase === "finished" || !field) return;
+    const text =
+      state.phase === "confirm" && state.pending ? readbackLineHi(field, state.pending) : field.question_hi;
+    void speakLine(text);
+    // speakLine only uses refs and setters, so it is safe to leave out.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.replay]);
+
+  // Type the pending answer into the highlighted box.
+  useEffect(() => {
+    if (state.phase !== "confirm" || !state.pending) {
+      setTyped("");
+      return;
+    }
+    const target = state.pending;
+    let count = 0;
+    setTyped("");
+    const id = setInterval(() => {
+      count += 1;
+      setTyped(target.slice(0, count));
+      if (count >= target.length) clearInterval(id);
+    }, TYPE_SPEED_MS);
+    return () => clearInterval(id);
+  }, [state.phase, state.pending]);
+
+  async function speakLine(text: string) {
+    setSpeak({ status: "loading", demo: false });
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, language_code: DEFAULT_TTS_LANGUAGE }),
+      });
+      if (!res.ok) throw new Error("tts failed");
+      const data = (await res.json()) as TtsReply;
+      const audio = new Audio(`data:${data.mime_type};base64,${data.audio_base64}`);
+      audio.onended = () => setSpeak({ status: "done", demo: data.demo });
+      audioRef.current = audio;
+      setSpeak({ status: "playing", demo: data.demo });
+      await audio.play();
+    } catch (err) {
+      // Phones block sound until the user taps. Keep the audio and offer a tap.
+      if (audioRef.current && err instanceof DOMException && err.name === "NotAllowedError") {
+        setSpeak((s) => ({ status: "tap", demo: s.demo }));
+      } else {
+        setSpeak({ status: "error", demo: false });
+      }
+    }
+  }
+
+  // "Hear it again": plays the saved audio on tap (phones need a tap), else asks again.
+  function hearAgain() {
+    const audio = audioRef.current;
+    if (speak.status === "tap" && audio) {
+      setSpeak((s) => ({ status: "playing", demo: s.demo }));
+      audio.play().catch(() => setSpeak((s) => ({ status: "error", demo: s.demo })));
+      return;
+    }
+    dispatch({ type: "repeat" });
+  }
+
+  async function startRecording() {
+    setNotice(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setNotice("This browser cannot record here. Open this page in Chrome or Safari over https.");
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setNotice("The microphone is blocked. Allow it for this page in your browser settings, then tap the microphone again.");
+      return;
+    }
+    const mime = pickRecordingMime();
+    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    streamRef.current = stream;
+    recorderRef.current = recorder;
+    chunksRef.current = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const type = baseMimeType(recorder.mimeType || mime || "");
+      void sendRecording(new Blob(chunksRef.current, { type }), type);
+    };
+    recorder.start();
+    setMic("recording");
+    // Sarvam refuses anything over 30 seconds, so stop a little before that.
+    stopTimerRef.current = setTimeout(stopRecording, MAX_BROWSER_SECONDS * 1000);
+  }
+
+  function stopRecording() {
+    if (stopTimerRef.current) clearTimeout(stopTimerRef.current);
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+
+  async function sendRecording(blob: Blob, type: string) {
+    setMic("working");
+    const form = new FormData();
+    form.append("file", new File([blob], `answer.${fileExtensionFor(type)}`, { type }));
+    try {
+      const res = await fetch("/api/stt", { method: "POST", body: form });
+      const data = (await res.json()) as SttReply;
+      if (!res.ok) {
+        dispatch({ type: "heard", value: null, notice: data.error ?? "The answer could not be processed. Please try again." });
+      } else {
+        await handleAnswer(data);
+      }
+    } catch {
+      dispatch({ type: "heard", value: null, notice: "No connection to the answer service. Please try again." });
+    }
+    setMic("idle");
+  }
+
+  // One spoken answer: a command, or an answer to format and read back.
+  async function handleAnswer(data: SttReply) {
+    const field = ASKED_FIELDS[stateRef.current.index];
+    const demo = Boolean(data.demo);
+    setHeardDemo(demo);
+    // Demo only: the made-up answer for this box, since the demo speech is the same for every question.
+    const original = demo ? field.demo_original : data.original;
+    const english = demo ? field.demo_english : data.english;
+    setHeard({ original: original ?? null, english: english ?? null });
+    setHeardValue(null);
+
+    const command = detectCommand([original, english]);
+    if (command) {
+      dispatch({ type: command });
+      return;
+    }
+    if (!english && !original) {
+      dispatch({ type: "heard", value: null });
+      return;
+    }
+    dispatch({ type: "working" });
+    const result = await formatAnswer(field, english ?? null, original ?? null, demo);
+    setHeardValue(result.value);
+    dispatch({ type: "heard", value: result.value, notice: result.notice });
+  }
+
+  function confirmAnswer(id: string) {
+    setConfirmed((c) => ({ ...c, [id]: true }));
+  }
+
+  // "Change it" on the Check step: ask this one box again, and forget its confirmation.
+  function changeAnswer(id: string) {
+    setConfirmed((c) => {
+      const next = { ...c };
+      delete next[id];
+      return next;
+    });
+    setHeard(null);
+    setHeardValue(null);
+    setNotice(null);
+    dispatch({ type: "review", id });
+  }
+
+  function onMicClick() {
+    if (mic === "recording") stopRecording();
+    else if (mic === "idle") void startRecording();
+  }
+
+  const micDisabled = mic === "working" || state.phase === "working" || state.phase === "finished";
+  const micLabel =
+    mic === "recording"
+      ? "Listening. Tap to stop."
+      : mic === "working" || state.phase === "working"
+        ? "Working out the answer…"
+        : state.phase === "confirm"
+          ? "Say \"change it\" to answer again, or tap Yes."
+          : "Tap to answer";
+
+  const speakLineText = {
+    loading: "Getting the question ready…",
+    playing: "Playing the question…",
+    tap: "Your phone needs a tap to play sound.",
+    done: "Question played.",
+    error: "The question could not be played. Read it on the screen.",
+  }[speak.status];
+
+  const shownNotice = notice ?? state.notice;
+  const inFlow = state.phase === "asking" || state.phase === "confirm";
+
+  return (
+    <main className="container fill-page">
+      <header className="fill-top">
+        <div className="row">
+          <span className="badge badge-accent">Hindi</span>
+          {heardDemo || speak.demo ? <span className="badge">Demo data</span> : null}
+        </div>
+        <h1 className="fill-title">{SAMPLE_FORM_TITLE}</h1>
+      </header>
+
+      <div className="fill-grid">
+        <section className="card form-card" aria-labelledby="form-heading">
+          <p className="label" id="form-heading">Form</p>
+          {SAMPLE_FIELDS.map((field) => {
+            const isActive = active?.id === field.id;
+            const isLocked = field.kind === "locked";
+            const entry = state.entries[field.id];
+            const value = isActive ? typed : entry?.status === "filled" ? entry.value : "";
+            const badge = isLocked ? (
+              <span className="badge">Left for you</span>
+            ) : isActive ? (
+              <span className="badge badge-accent">{state.phase === "confirm" ? "Check it" : "Now asking"}</span>
+            ) : entry?.status === "filled" ? (
+              <span className="badge">Filled</span>
+            ) : entry?.status === "skipped" ? (
+              <span className="badge">Skipped</span>
+            ) : null;
+            return (
+              <div key={field.id} className={isActive ? "field field-active" : "field"}>
+                <div className="field-head">
+                  <label htmlFor={field.id}>{field.label}</label>
+                  {badge}
+                </div>
+                <input
+                  id={field.id}
+                  className="input"
+                  readOnly
+                  value={value}
+                  placeholder={isLocked ? "Left empty" : isActive ? "Your answer appears here" : "Not asked yet"}
+                  aria-current={isActive ? "step" : undefined}
+                  aria-describedby={isLocked ? `${field.id}-note` : undefined}
+                />
+                {isLocked ? (
+                  <p className="hint" id={`${field.id}-note`}>{field.locked_note}</p>
+                ) : null}
+              </div>
+            );
+          })}
+          <p className="hint form-foot">
+            The signature and declaration are left empty. You sign and agree to them yourself.
+          </p>
+        </section>
+
+        {state.phase === "finished" ? (
+          <CheckPanel
+            entries={state.entries}
+            confirmed={confirmed}
+            onConfirm={confirmAnswer}
+            onChange={changeAnswer}
+          />
+        ) : (
+        <section className="card mic-card" aria-labelledby="question-heading">
+          <p className="label" id="question-heading">Question</p>
+          {active ? (
+            <>
+              <p className="question-hi" lang="hi">{active.question_hi}</p>
+              <p className="muted">{active.question_en}</p>
+            </>
+          ) : (
+            <>
+              <p className="question-hi" lang="hi">सभी सवाल पूछे जा चुके हैं।</p>
+              <p className="muted">All questions are asked.</p>
+            </>
+          )}
+          <p className="status" role="status">
+            {state.phase === "finished" ? "All questions are done. Check the answers on the right." : speakLineText}
+            {speak.demo ? " Demo data: no Sarvam key, so this is a tone, not speech." : ""}
+          </p>
+          {state.phase !== "finished" && (speak.status === "tap" || speak.status === "done" || speak.status === "error") ? (
+            <button type="button" className="btn btn-ghost" onClick={hearAgain}>
+              Hear the question again
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className="mic-button"
+            onClick={onMicClick}
+            disabled={micDisabled}
+            aria-pressed={mic === "recording"}
+            aria-label={mic === "recording" ? "Stop recording" : "Start recording"}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              {mic === "recording" ? (
+                <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
+              ) : (
+                <>
+                  <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </>
+              )}
+            </svg>
+          </button>
+          <p className="mic-label" role="status">{micLabel}</p>
+
+          {state.phase === "confirm" && state.pending ? (
+            <div className="confirm-row">
+              <p className="confirm-text">
+                Is this right? <span lang="hi" className="confirm-value">{state.pending}</span>
+              </p>
+              <div className="controls">
+                <button type="button" className="btn btn-primary" onClick={() => dispatch({ type: "confirm" })}>
+                  Yes, that&apos;s right
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "change" })}>
+                  Change it
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {inFlow ? (
+            <div className="controls">
+              <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "repeat" })} disabled={micDisabled}>
+                Repeat
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "skip" })} disabled={micDisabled}>
+                Skip
+              </button>
+              {state.review ? (
+                <button type="button" className="btn btn-ghost" onClick={() => dispatch({ type: "back" })} disabled={micDisabled}>
+                  Back to check
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {shownNotice ? <p className="notice" role="alert">{shownNotice}</p> : null}
+
+          {heard ? (
+            <dl className="answer-list">
+              <dt>What I heard</dt>
+              <dd lang="hi">{heard.original ?? "Nothing heard"}</dd>
+              <dt>English answer</dt>
+              <dd>{heard.english ?? "Not caught yet"}</dd>
+              <dt>For the box</dt>
+              <dd>{heardValue ?? "Not clear yet"}</dd>
+            </dl>
+          ) : null}
+        </section>
+        )}
+      </div>
+    </main>
+  );
+}

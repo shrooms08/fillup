@@ -1,0 +1,58 @@
+/* The Check step. Built on the theme tokens in theme/grayham-theme.css. */
+
+.check {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.check-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+.check-head p { margin: 0; }
+.check-title { font-size: var(--text-xl); margin: var(--space-1) 0 0; }
+
+.check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.check-row {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.check-row.is-confirmed { border-color: var(--color-border-strong); }
+.check-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.check-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--color-text-2);
+}
+.check-value {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.check-row-locked .hint { margin: 0; }
+.check-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+
+.check-footer { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.check-footer .hint { margin: 0; font-size: var(--text-sm); color: var(--color-text-2); }
+.check-notice { margin: 0; font-size: var(--text-sm); color: var(--color-text-2); }
+.check-download { width: 100%; }
+.check-download:disabled { opacity: 0.5; }
+
+.check .notice { margin: 0; }
+
+@media (min-width: 480px) {
+  .check-download { width: auto; align-self: flex-start; }
+}
