@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 // The theme comes first, before any other CSS.
 import "../theme/grayham-theme.css";
+import "./contrast.css";
 
 export const metadata = {
   title: "Fillup",

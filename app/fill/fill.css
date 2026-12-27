@@ -6,7 +6,7 @@
 
 .fill-top { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-8); }
 .fill-title { font-size: var(--text-2xl); margin: 0; }
-.fill-back { align-self: flex-start; padding-left: 0; }
+.fill-back { align-self: flex-start; }
 
 .fill-grid { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 800px) {
@@ -135,3 +135,8 @@
 @media (max-width: 479px) {
   .error-box .btn { width: 100%; }
 }
+
+/* Task 10: the plain-text buttons (Play, Edit, Change it, Repeat, Skip, Hear the question again)
+   get a visible outline so they read as buttons. text-3 gives the outline 4.2 to 1 on white. */
+.fill-page .btn-ghost { border-color: var(--color-text-3); }
+

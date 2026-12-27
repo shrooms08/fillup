@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SarvamAIClient } from "sarvamai";
-import { transcribeAnswer, TOO_LONG_MESSAGE } from "../lib/stt-service";
+import { transcribeAnswer, sttFailure, TOO_LONG_MESSAGE, OTHER_FAILED_MESSAGE } from "../lib/stt-service";
 import { SARVAM_MODELS } from "../lib/sarvam-config";
 
 type Call = { file: File; model: string; mode: string; language_code: string };
@@ -82,36 +82,38 @@ test("the recording is passed on unconverted, with a name and type that match it
   assert.deepEqual(new Uint8Array(await file.arrayBuffer()), bytes);
 });
 
-test("when Sarvam rejects a recording, the answer is the 'too long' message", async () => {
-  for (const statusCode of [400, 413, 422]) {
-    const { client } = fakeClient({ statusCode });
-    const out = await transcribeAnswer(client, { bytes, format: webm, wantOriginal: true, wantEnglish: true });
-    assert.equal(out.ok, false);
-    if (!out.ok) {
-      assert.equal(out.status, 413);
-      assert.equal(out.message, "That was too long, please try a shorter answer.");
-      assert.equal(out.message, TOO_LONG_MESSAGE);
-    }
+test("when Sarvam says the recording is too large, the answer is the 'too long' message", async () => {
+  const { client } = fakeClient({ statusCode: 413 });
+  const out = await transcribeAnswer(client, { bytes, format: webm, wantOriginal: true, wantEnglish: true });
+  assert.equal(out.ok, false);
+  if (!out.ok) {
+    assert.equal(out.status, 413);
+    assert.equal(out.message, "That was too long, please try a shorter answer.");
+    assert.equal(out.message, TOO_LONG_MESSAGE);
   }
 });
 
-test("rate limits, usage limits and other failures get their own short messages", async () => {
-  const busy = await transcribeAnswer(fakeClient({ statusCode: 429 }).client, {
-    bytes, format: webm, wantOriginal: true, wantEnglish: false,
-  });
-  assert.equal(busy.ok, false);
-  if (!busy.ok) assert.equal(busy.status, 502);
+test("a 400 or 422 that names the length is the 'too long' message", async () => {
+  for (const statusCode of [400, 422]) {
+    const err = Object.assign(new Error("Audio duration exceeds 30 seconds"), { statusCode });
+    const out = sttFailure(err);
+    assert.equal(out.status, 413);
+    assert.equal(out.message, TOO_LONG_MESSAGE);
+  }
+});
 
-  const quota = await transcribeAnswer(fakeClient({ statusCode: 403 }).client, {
-    bytes, format: webm, wantOriginal: true, wantEnglish: false,
-  });
-  if (!quota.ok) assert.match(quota.message, /usage limit/);
-
-  const other = await transcribeAnswer(fakeClient({ statusCode: 500 }).client, {
-    bytes, format: webm, wantOriginal: true, wantEnglish: false,
-  });
-  if (!other.ok) {
-    assert.equal(other.status, 502);
-    assert.equal(other.message, "Sarvam could not process this recording. Please try again.");
+test("any other error gets 'That didn't work, please try again.'", async () => {
+  const cases = [
+    { statusCode: 400, message: "Invalid language code" },
+    { statusCode: 422, message: "Unsupported audio encoding" },
+    { statusCode: 429, message: "Rate limit" },
+    { statusCode: 403, message: "Forbidden" },
+    { statusCode: 500, message: "Server error" },
+  ];
+  for (const c of cases) {
+    const out = sttFailure(Object.assign(new Error(c.message), { statusCode: c.statusCode }));
+    assert.equal(out.status, 502);
+    assert.equal(out.message, "That didn't work, please try again.");
+    assert.equal(out.message, OTHER_FAILED_MESSAGE);
   }
 });

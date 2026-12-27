@@ -1,0 +1,14 @@
+/* Light mode contrast fixes. Built on the theme tokens in theme/grayham-theme.css.
+   The accent green (#1f8a2e) gives white text only 4.4 to 1, so the main button
+   uses the theme's darker accent (6.5 to 1). Dark mode is left as the theme sets it. */
+
+@media (prefers-color-scheme: light) {
+  .btn-primary,
+  button[type="submit"] {
+    background: var(--color-accent-hover);
+    border-color: var(--color-accent-hover);
+  }
+  .pdf-notice-ok .pdf-notice-tag {
+    color: var(--color-accent-hover);
+  }
+}

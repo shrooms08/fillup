@@ -5,7 +5,10 @@ import { SARVAM_MODELS } from "./sarvam-config";
 import type { AudioFormat } from "./audio-format";
 
 export const TOO_LONG_MESSAGE = "That was too long, please try a shorter answer.";
-export const PROCESS_FAILED_MESSAGE = "Sarvam could not process this recording. Please try again.";
+export const OTHER_FAILED_MESSAGE = "That didn't work, please try again.";
+
+// Words in Sarvam's error that say the recording's length is the problem.
+const LENGTH_WORDS = /too long|too large|length|duration|seconds|exceed/i;
 
 export type SttOutcome =
   | { ok: true; original: string | null; english: string | null; language_code: string | null }
@@ -21,22 +24,22 @@ export type SttInput = {
 };
 
 // Turns an error from the Sarvam SDK into the answer the browser gets.
-// Rejections of the recording itself (400, 413, 422) mean it was too long.
-// The raw error is logged on the server only.
+// Only an error about the recording's length gets the "too long" message (413 when
+// the body is too large, or a 400/422 whose text names the length). Every other
+// error gets the plain "didn't work" message. The raw error is logged on the server only.
 export function sttFailure(err: unknown): { status: number; message: string } {
   const status = (err as { statusCode?: unknown } | null)?.statusCode;
   const msg = err instanceof Error ? err.message : String(err);
-  console.error("STT call failed:", status, msg);
-  if (status === 429) {
-    return { status: 502, message: "Sarvam is busy right now (rate limit). Please wait a minute and try again." };
-  }
-  if (status === 402 || status === 403) {
-    return { status: 502, message: "Sarvam's usage limit has been reached for now. Please try again later." };
-  }
-  if (status === 400 || status === 413 || status === 422) {
+  const body = (err as { body?: unknown } | null)?.body;
+  const bodyText = body === undefined ? "" : JSON.stringify(body);
+  console.error("STT call failed:", status, msg, bodyText);
+  const lengthProblem =
+    status === 413 ||
+    ((status === 400 || status === 422) && LENGTH_WORDS.test(`${msg} ${bodyText}`));
+  if (lengthProblem) {
     return { status: 413, message: TOO_LONG_MESSAGE };
   }
-  return { status: 502, message: PROCESS_FAILED_MESSAGE };
+  return { status: 502, message: OTHER_FAILED_MESSAGE };
 }
 
 export async function transcribeAnswer(

@@ -357,6 +357,8 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   }
 
   const micDisabled = mic === "working" || state.phase === "working" || state.phase === "finished";
+  // While the mic is recording, or an answer is being worked out, the answer buttons wait.
+  const answerBusy = mic !== "idle" || state.phase === "working";
   const micLabel =
     mic === "recording"
       ? "Listening. Tap to stop."
@@ -416,7 +418,15 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
                   className="input"
                   readOnly
                   value={value}
-                  placeholder={isLocked ? "Left empty" : isActive ? "Your answer appears here" : "Not asked yet"}
+                  placeholder={
+                    isLocked
+                      ? "Left empty"
+                      : isActive
+                        ? "Your answer appears here"
+                        : entry?.status === "skipped"
+                          ? "Skipped"
+                          : "Not asked yet"
+                  }
                   aria-current={isActive ? "step" : undefined}
                   aria-describedby={isLocked ? `${field.id}-note` : undefined}
                 />
@@ -506,13 +516,13 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
                 />
               ) : (
                 <div className="controls">
-                  <button type="button" className="btn btn-primary" onClick={() => send({ type: "confirm" })}>
+                  <button type="button" className="btn btn-primary" onClick={() => send({ type: "confirm" })} disabled={answerBusy}>
                     Yes, that&apos;s right
                   </button>
                   <button type="button" className="btn btn-ghost" onClick={() => send({ type: "change" })}>
                     Change it
                   </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)} disabled={answerBusy}>
                     Edit
                   </button>
                 </div>
@@ -522,10 +532,10 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
           {inFlow ? (
             <div className="controls">
-              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "repeat" })} disabled={micDisabled}>
+              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "repeat" })} disabled={answerBusy}>
                 Repeat
               </button>
-              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "skip" })} disabled={micDisabled}>
+              <button type="button" className="btn btn-ghost" onClick={() => send({ type: "skip" })} disabled={answerBusy}>
                 Skip
               </button>
               {state.review ? (
