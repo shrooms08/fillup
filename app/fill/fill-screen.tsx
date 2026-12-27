@@ -28,8 +28,9 @@ import { speakableValue } from "./speakable";
 import AnswerEditor from "./answer-editor";
 import CheckPanel from "./check-panel";
 import { isBlockedPlayback } from "../../lib/playback";
+import { voice } from "../../lib/voice-player";
 
-type SpeakStatus = "loading" | "playing" | "tap" | "done" | "error";
+type SpeakStatus = "loading" | "playing" | "tap" | "done" | "error" | "stopped";
 type MicStatus = "idle" | "recording" | "working";
 type TtsReply = { demo: boolean; audio_base64: string; mime_type: string };
 type SttReply = { demo?: boolean; original: string | null; english: string | null; error?: string };
@@ -56,8 +57,6 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   // The Edit box on the confirm row is open.
   const [editing, setEditing] = useState(false);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const lastReplayRef = useRef(-1);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -76,18 +75,18 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   useEffect(() => {
     return () => {
       stopTimerRef.current && clearTimeout(stopTimerRef.current);
-      audioRef.current?.pause();
+      voice.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
   // Speak the current prompt whenever the flow asks for it (start, next field, repeat, read-back).
+  // Each request takes a new ticket in the shared player, so a prompt that is asked again
+  // cancels the earlier one: only one copy ever plays.
   useEffect(() => {
-    if (lastReplayRef.current === state.replay) return;
-    lastReplayRef.current = state.replay;
     const field = ASKED_FIELDS[state.index];
     if (state.phase === "finished" || !field) return;
-    void speakPrompt(state.replay, field, state.phase === "confirm" ? state.pending : null);
+    void speakPrompt(field, state.phase === "confirm" ? state.pending : null);
     // speakPrompt only uses refs and setters, so it is safe to leave out.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.replay]);
@@ -118,7 +117,14 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   function send(event: FlowEvent) {
     setRetry(null);
     setNotice(null);
+    stopVoice();
     dispatch(event);
+  }
+
+  // Stops any voice now and cancels sounds still loading (the user moved on, or tapped the mic).
+  function stopVoice() {
+    voice.stop();
+    setSpeak((s) => (s.status === "loading" || s.status === "playing" || s.status === "tap" ? { status: "stopped", demo: false } : s));
   }
 
   // Shows a plain message with a Try again button (when retryRun is given).
@@ -129,7 +135,8 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     setRetry(retryRun ? { run: retryRun } : null);
   }
 
-  async function speakLine(text: string) {
+  // Plays one line of speech through the shared player. A stale request (the user moved on) stays silent.
+  async function speakLine(ticket: number, text: string) {
     setSpeak({ status: "loading", demo: false });
     try {
       const data = await callProxy(
@@ -145,14 +152,15 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
           return (await res.json()) as TtsReply;
         },
       );
-      const audio = new Audio(`data:${data.mime_type};base64,${data.audio_base64}`);
-      audio.onended = () => setSpeak({ status: "done", demo: data.demo });
-      audioRef.current = audio;
+      if (!voice.isLive(ticket)) return;
       setSpeak({ status: "playing", demo: data.demo });
-      await audio.play();
+      await voice.play(ticket, `data:${data.mime_type};base64,${data.audio_base64}`, () =>
+        setSpeak({ status: "done", demo: data.demo }),
+      );
     } catch (err) {
-      // Phones block sound until the user taps. Keep the audio and offer a tap.
-      if (audioRef.current && isBlockedPlayback(err)) {
+      if (!voice.isLive(ticket)) return;
+      // Phones block sound until the user taps. The sound is kept, and a tap plays it.
+      if (isBlockedPlayback(err)) {
         setSpeak((s) => ({ status: "tap", demo: s.demo }));
       } else {
         setSpeak({ status: "error", demo: false });
@@ -162,24 +170,24 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
   // Speaks the question, or the read-back of a pending answer. The read-back is first
   // written in spoken Hindi (sarvam-105b); if that fails, the answer is read as it is.
-  async function speakPrompt(replay: number, field: SampleField, pending: string | null) {
+  async function speakPrompt(field: SampleField, pending: string | null) {
+    const ticket = voice.begin();
     if (!pending) {
-      await speakLine(field.question_hi);
+      await speakLine(ticket, field.question_hi);
       return;
     }
     setSpeak({ status: "loading", demo: false });
     const spoken = await speakableValue(field, pending, language.sarvamCode);
-    // Another prompt was asked for while this one was being prepared: let that one speak.
-    if (stateRef.current.replay !== replay) return;
-    await speakLine(readbackLineHi(field, pending, spoken));
+    // The user moved on while this was prepared: nothing is spoken.
+    if (!voice.isLive(ticket)) return;
+    await speakLine(ticket, readbackLineHi(field, pending, spoken));
   }
 
-  // "Hear it again": plays the saved audio on tap (phones need a tap), else asks again.
+  // "Hear it again": plays the held sound on tap (phones need a tap), else asks again.
   function hearAgain() {
-    const audio = audioRef.current;
-    if (speak.status === "tap" && audio) {
+    if (speak.status === "tap") {
       setSpeak((s) => ({ status: "playing", demo: s.demo }));
-      audio.play().catch(() => setSpeak((s) => ({ status: "error", demo: s.demo })));
+      voice.resume().catch(() => setSpeak((s) => ({ status: "error", demo: s.demo })));
       return;
     }
     send({ type: "repeat" });
@@ -324,11 +332,13 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   }
 
   function confirmAnswer(id: string) {
+    stopVoice();
     setConfirmed((c) => ({ ...c, [id]: true }));
   }
 
   // "Edit" on the Check step: the typed fix is kept, but it needs a new confirm.
   function editAnswer(id: string, value: string) {
+    stopVoice();
     setConfirmed((c) => {
       const next = { ...c };
       delete next[id];
@@ -341,6 +351,7 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
   // "Change it" on the Check step: ask this one box again, and forget its confirmation.
   function changeAnswer(id: string) {
+    stopVoice();
     setConfirmed((c) => {
       const next = { ...c };
       delete next[id];
@@ -353,7 +364,11 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
 
   function onMicClick() {
     if (mic === "recording") stopRecording();
-    else if (mic === "idle") void startRecording();
+    else if (mic === "idle") {
+      // Any voice stops at once, so the app never records itself.
+      stopVoice();
+      void startRecording();
+    }
   }
 
   const micDisabled = mic === "working" || state.phase === "working" || state.phase === "finished";
@@ -374,6 +389,7 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     tap: "Your phone needs a tap to play sound.",
     done: "Question played.",
     error: "The question could not be played. Read it on the screen.",
+    stopped: "Voice stopped.",
   }[speak.status];
 
   const shownNotice = notice ?? state.notice;
@@ -471,7 +487,7 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
             <button type="button" className="btn btn-primary" onClick={hearAgain}>
               Tap to hear it
             </button>
-          ) : speak.status === "done" || speak.status === "error" ? (
+          ) : speak.status === "done" || speak.status === "error" || speak.status === "stopped" ? (
             <button type="button" className="btn btn-ghost" onClick={hearAgain}>
               Hear the question again
             </button>

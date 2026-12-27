@@ -1,11 +1,12 @@
 // The Check step: every answer read back aloud in Hindi, confirmed one by one,
 // then the filled PDF can be downloaded. Nothing is final until it is confirmed.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_TTS_LANGUAGE } from "../../lib/sarvam-config";
 import { ASKED_FIELDS, SAMPLE_FIELDS, type SampleField } from "../../lib/sample-form";
 import type { Entry } from "../../lib/fill-flow";
 import { allConfirmed, checkLineHi, unconfirmedIds } from "../../lib/check-state";
 import { isBlockedPlayback } from "../../lib/playback";
+import { voice } from "../../lib/voice-player";
 import { downloadFilledPdf } from "./download-pdf";
 import { speakableValue } from "./speakable";
 import AnswerEditor from "./answer-editor";
@@ -30,19 +31,20 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
   const [editId, setEditId] = useState<string | null>(null);
   const [demo, setDemo] = useState(false);
   const [download, setDownload] = useState<DownloadStatus>("idle");
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Stop any read-back when the panel closes.
   useEffect(() => {
-    return () => audioRef.current?.pause();
+    return () => voice.stop();
   }, []);
 
   const ready = allConfirmed(entries, confirmed);
   const pendingCount = unconfirmedIds(entries, confirmed).length;
   const total = ASKED_FIELDS.length;
 
+  // Play one read-back. Starting it stops whatever else is playing (shared player).
   async function play(field: SampleField) {
     const entry = entries[field.id];
+    const ticket = voice.begin();
     setPlayNote(null);
     setTapId(null);
     setPlayingId(field.id);
@@ -60,19 +62,20 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
           language_code: DEFAULT_TTS_LANGUAGE,
         }),
       });
+      if (!voice.isLive(ticket)) return; // the user moved on while this loaded
       if (!res.ok) throw new Error("tts failed");
       const data = (await res.json()) as TtsReply;
-      audioRef.current?.pause();
-      const audio = new Audio(`data:${data.mime_type};base64,${data.audio_base64}`);
-      audioRef.current = audio;
-      audio.onended = () => setPlayingId(null);
+      if (!voice.isLive(ticket)) return;
       setDemo(data.demo);
-      await audio.play();
-      if (data.demo) setPlayNote("Demo data: no Sarvam key, so this is a tone, not speech.");
+      const played = await voice.play(ticket, `data:${data.mime_type};base64,${data.audio_base64}`, () =>
+        setPlayingId(null),
+      );
+      if (played && data.demo) setPlayNote("Demo data: no Sarvam key, so this is a tone, not speech.");
     } catch (err) {
+      if (!voice.isLive(ticket)) return;
       setPlayingId(null);
       // The sound is loaded; the phone only needs one tap to play it.
-      if (audioRef.current && isBlockedPlayback(err)) {
+      if (isBlockedPlayback(err)) {
         setTapId(field.id);
         setPlayNote("Your phone blocked the sound. Tap \"Tap to hear it\" to play it.");
       } else {
@@ -81,17 +84,27 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
     }
   }
 
-  // Plays the audio already loaded for the row (after the phone blocked it).
+  // Plays the sound the browser held back (after a blocked play).
   function tapToHear(id: string) {
-    const audio = audioRef.current;
-    if (!audio) return;
     setTapId(null);
     setPlayNote(null);
     setPlayingId(id);
-    audio.play().catch(() => {
-      setPlayingId(null);
-      setPlayNote("The read-back could not be played. Read the answer on the screen.");
-    });
+    voice.resume().then(
+      (held) => {
+        if (!held) setPlayingId(null);
+      },
+      () => {
+        setPlayingId(null);
+        setPlayNote("The read-back could not be played. Read the answer on the screen.");
+      },
+    );
+  }
+
+  // Edit, Change it and Yes move on from the read-back: whatever plays stops.
+  function moveOn(run: () => void) {
+    voice.stop();
+    setPlayingId(null);
+    run();
   }
 
   async function onDownload() {
@@ -149,7 +162,7 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
                   initial={isFilled ? entry.value : ""}
                   onSave={(value) => {
                     setEditId(null);
-                    onEdit(field.id, value);
+                    moveOn(() => onEdit(field.id, value));
                   }}
                   onCancel={() => setEditId(null)}
                 />
@@ -159,7 +172,6 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
                     type="button"
                     className="btn btn-ghost"
                     onClick={() => void play(field)}
-                    disabled={playingId !== null}
                     aria-label={`Play the read-back for ${field.label}`}
                   >
                     {playingId === field.id ? "Playing…" : "Play"}
@@ -169,7 +181,7 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
                       Tap to hear it
                     </button>
                   ) : null}
-                  <button type="button" className="btn btn-ghost" onClick={() => onChange(field.id)}>
+                  <button type="button" className="btn btn-ghost" onClick={() => moveOn(() => onChange(field.id))}>
                     Change it
                   </button>
                   <button
@@ -181,7 +193,7 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange, on
                     Edit
                   </button>
                   {isConfirmed ? null : (
-                    <button type="button" className="btn btn-primary" onClick={() => onConfirm(field.id)}>
+                    <button type="button" className="btn btn-primary" onClick={() => moveOn(() => onConfirm(field.id))}>
                       Yes, correct
                     </button>
                   )}
