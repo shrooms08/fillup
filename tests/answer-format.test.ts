@@ -28,3 +28,16 @@ test("names and IDs keep their letters, IDs have no spaces", () => {
   assert.equal(checkValue("name", "प्रिया"), false);
   assert.equal(localFormat("id", "My candidate ID is CAN 48217765"), "CAN48217765");
 });
+
+
+test("the post box takes only a job title in Title Case, never a sentence", () => {
+  assert.equal(parseChatReply("post", "Security Guard"), "Security Guard");
+  assert.equal(parseChatReply("post", "security guard"), "Security Guard");
+  assert.equal(parseChatReply("post", "I am applying for the job of a security guard"), null);
+  assert.equal(parseChatReply("post", "I want to be a security guard"), null);
+  assert.equal(parseChatReply("post", "UNCLEAR"), null);
+  assert.equal(localFormat("post", "Data entry clerk"), "Data Entry Clerk");
+  assert.equal(localFormat("post", "I am applying for the job of a security guard"), null);
+  assert.equal(checkValue("post", "Security Guard"), true);
+  assert.equal(checkValue("post", "Security guard"), false);
+});

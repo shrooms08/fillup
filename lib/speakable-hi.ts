@@ -10,6 +10,7 @@ const HOW: Record<Kind, string> = {
   phone: "Say each digit in Hindi words, one after another, with no grouping.",
   id: "Say each letter and each digit in Hindi words, one after another.",
   text: "Translate job titles and other words into Hindi. Use Hindi words for numbers.",
+  post: "Translate the job title into Hindi words, as a Hindi speaker would say it.",
 };
 
 export function speakableSystemPrompt(kind: Kind): string {

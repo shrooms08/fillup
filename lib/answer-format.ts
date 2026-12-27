@@ -15,7 +15,21 @@ const RULES: Record<Kind, string> = {
   phone: "Reply with only the 10-digit Indian mobile number, digits only, no spaces or +91. Reply UNCLEAR if there are not exactly 10 digits that are clear.",
   id: "Reply with only the ID number exactly as spoken, capital letters and digits, no spaces. Reply UNCLEAR if it is not clear.",
   text: "Reply with only the answer in English, a few words, no full stop. Reply UNCLEAR if the answer is not clear.",
+  post: 'Reply with only the job title in Title Case, for example "Security Guard" when the person says "I am applying for the job of a security guard". Never reply with a sentence: a reply that starts with "I am" or "I want" is not a job title. Reply UNCLEAR if no job title is clearly given.',
 };
+
+// Words that only appear in a sentence, never in a job title.
+const SENTENCE_WORDS = new Set(["i", "am", "want", "applying", "apply", "for", "the", "of", "a", "an", "to", "is", "my"]);
+
+// Job titles: one to four words, each starting with a capital letter.
+export function toPostTitle(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w))
+    .join(" ");
+}
 
 // The system instruction for the chat step, for one field.
 export function chatSystemPrompt(kind: Kind): string {
@@ -31,7 +45,8 @@ export function chatUserMessage(english: string | null, original: string | null)
 export function parseChatReply(kind: Kind, content: string): string | null {
   const firstLine = content.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
   if (!firstLine || /unclear/i.test(firstLine)) return null;
-  const cleaned = firstLine.replace(/^["'`]+|["'`.]+$/g, "").trim();
+  let cleaned = firstLine.replace(/^["'`]+|["'`.]+$/g, "").trim();
+  if (kind === "post") cleaned = toPostTitle(cleaned);
   return checkValue(kind, cleaned) ? cleaned : null;
 }
 
@@ -56,6 +71,11 @@ export function checkValue(kind: Kind, value: string): boolean {
       return /^[A-Z0-9]{6,12}$/.test(value);
     case "text":
       return /^[A-Za-z][A-Za-z ,.'&-]{1,80}$/.test(value);
+    case "post": {
+      // A sentence ("I am applying for ...") is not a job title: it fails here.
+      if (!/^[A-Z][a-z]+( [A-Z][a-z]+){0,3}$/.test(value)) return false;
+      return !value.split(" ").some((w) => SENTENCE_WORDS.has(w.toLowerCase()));
+    }
   }
 }
 
@@ -100,6 +120,9 @@ export function localFormat(kind: Kind, english: string): string | null {
     }
     case "text":
       value = text.replace(/\.$/, "");
+      break;
+    case "post":
+      value = toPostTitle(text.replace(/\.$/, ""));
       break;
   }
   return value !== null && checkValue(kind, value) ? value : null;

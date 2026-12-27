@@ -2,7 +2,7 @@
 // Each field has a fixed format rule (its kind). Signature and declaration
 // are never asked and never filled: the app leaves them for the person to do.
 
-export type FieldKind = "name" | "date" | "phone" | "id" | "text" | "locked";
+export type FieldKind = "name" | "date" | "phone" | "id" | "text" | "post" | "locked";
 
 export type SampleField = {
   id: string;
@@ -66,7 +66,7 @@ export const SAMPLE_FIELDS: SampleField[] = [
   {
     id: "post",
     label: "Post applied for",
-    kind: "text",
+    kind: "post",
     question_hi: "आप किस पद के लिए आवेदन कर रहे हैं?",
     question_en: "Which post are you applying for?",
     label_hi: "पद",
