@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { getSarvamClient } from "../../../lib/sarvam-server";
 import { SARVAM_MODELS } from "../../../lib/sarvam-config";
 import { DEMO_CHAT_REPLY, DEMO_LABEL } from "../../../lib/demo-data";
+import { chatLanguageNote } from "../../../lib/languages";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,7 @@ function fail(status: number, error: string) {
 }
 
 export async function POST(request: Request) {
-  let body: { system?: unknown; user?: unknown } = {};
+  let body: { system?: unknown; user?: unknown; language_code?: unknown } = {};
   try {
     body = await request.json();
   } catch {
@@ -29,6 +30,13 @@ export async function POST(request: Request) {
   if (user.length + system.length > MAX_CHARS) {
     return fail(413, "The message is too long.");
   }
+  // The language the person speaks, e.g. "hi-IN". Optional; checked against the known list.
+  const languageCode = typeof body.language_code === "string" ? body.language_code : "";
+  if (languageCode && !/^[a-z]{2}-IN$/.test(languageCode)) {
+    return fail(400, "language_code must look like 'hi-IN'.");
+  }
+  const languageNote = languageCode ? chatLanguageNote(languageCode) : "";
+  const fullSystem = [languageNote, system].filter(Boolean).join(" ");
 
   const client = getSarvamClient();
   if (!client) {
@@ -36,13 +44,14 @@ export async function POST(request: Request) {
       demo: true,
       label: DEMO_LABEL,
       content: DEMO_CHAT_REPLY,
+      language_code: languageCode || null,
       model: SARVAM_MODELS.chat,
     });
   }
 
   try {
     const messages = [
-      ...(system ? [{ role: "system" as const, content: system }] : []),
+      ...(fullSystem ? [{ role: "system" as const, content: fullSystem }] : []),
       { role: "user" as const, content: user },
     ];
     const result = await client.chat.completionsV2({
@@ -53,6 +62,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       demo: false,
       content,
+      language_code: languageCode || null,
       model: SARVAM_MODELS.chat,
     });
   } catch (err) {

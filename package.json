@@ -8,7 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "make-sample-pdf": "node scripts/make-sample-form.mjs",
-    "test": "node --import tsx --test tests/audio-format.test.ts tests/stt-service.test.ts tests/sarvam-config.test.ts tests/english-name.test.ts tests/answer-format.test.ts tests/fill-flow.test.ts tests/check-step.test.ts"
+    "test": "node --import tsx --test tests/audio-format.test.ts tests/stt-service.test.ts tests/sarvam-config.test.ts tests/english-name.test.ts tests/answer-format.test.ts tests/fill-flow.test.ts tests/check-step.test.ts tests/languages.test.ts"
   },
   "dependencies": {
     "next": "^15.5.31",

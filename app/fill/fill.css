@@ -6,6 +6,7 @@
 
 .fill-top { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-8); }
 .fill-title { font-size: var(--text-2xl); margin: 0; }
+.fill-back { align-self: flex-start; padding-left: 0; }
 
 .fill-grid { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 800px) {

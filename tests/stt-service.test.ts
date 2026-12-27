@@ -6,15 +6,15 @@ import type { SarvamAIClient } from "sarvamai";
 import { transcribeAnswer, TOO_LONG_MESSAGE } from "../lib/stt-service";
 import { SARVAM_MODELS } from "../lib/sarvam-config";
 
-type Call = { file: File; model: string; mode: string };
+type Call = { file: File; model: string; mode: string; language_code: string };
 
 // A fake client. If rejectWith is set, every transcribe call throws that error.
 function fakeClient(rejectWith?: { statusCode: number }) {
   const calls: Call[] = [];
   const client = {
     speechToText: {
-      transcribe: async (req: Call & { language_code: string }) => {
-        calls.push({ file: req.file, model: req.model, mode: req.mode });
+      transcribe: async (req: Call) => {
+        calls.push({ file: req.file, model: req.model, mode: req.mode, language_code: req.language_code });
         if (rejectWith) {
           throw Object.assign(new Error("Sarvam rejected the request"), rejectWith);
         }
@@ -47,6 +47,25 @@ test("a single mode makes a single call", async () => {
   const { client, calls } = fakeClient();
   await transcribeAnswer(client, { bytes, format: webm, wantOriginal: false, wantEnglish: true });
   assert.deepEqual(calls.map((c) => c.mode), ["translate"]);
+});
+
+test("the language code from the Start screen (hi-IN) reaches both STT calls", async () => {
+  const { client, calls } = fakeClient();
+  await transcribeAnswer(client, {
+    bytes,
+    format: webm,
+    wantOriginal: true,
+    wantEnglish: true,
+    languageCode: "hi-IN",
+  });
+  assert.equal(calls.length, 2);
+  for (const c of calls) assert.equal(c.language_code, "hi-IN");
+});
+
+test("without a language code, Sarvam is asked to detect it", async () => {
+  const { client, calls } = fakeClient();
+  await transcribeAnswer(client, { bytes, format: webm, wantOriginal: false, wantEnglish: true });
+  assert.equal(calls[0].language_code, "unknown");
 });
 
 test("the recording is passed on unconverted, with a name and type that match its format", async () => {

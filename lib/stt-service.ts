@@ -16,6 +16,8 @@ export type SttInput = {
   format: AudioFormat;
   wantOriginal: boolean;
   wantEnglish: boolean;
+  // BCP-47 code such as "hi-IN", or "unknown" to let Sarvam detect it.
+  languageCode?: string;
 };
 
 // Turns an error from the Sarvam SDK into the answer the browser gets.
@@ -42,6 +44,10 @@ export async function transcribeAnswer(
   input: SttInput,
 ): Promise<SttOutcome> {
   const { bytes, format, wantOriginal, wantEnglish } = input;
+  // The SDK types language_code as a fixed list; the route has checked the value.
+  const languageCode = (input.languageCode ?? "unknown") as Parameters<
+    SarvamAIClient["speechToText"]["transcribe"]
+  >[0]["language_code"];
 
   // The same bytes go to Sarvam unconverted, under a file name that matches the format.
   const run = (mode: "transcribe" | "translate") => {
@@ -50,7 +56,7 @@ export async function transcribeAnswer(
       file,
       model: SARVAM_MODELS.stt,
       mode,
-      language_code: "unknown",
+      language_code: languageCode,
     });
   };
 

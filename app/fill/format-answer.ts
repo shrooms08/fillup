@@ -17,6 +17,7 @@ export async function formatAnswer(
   english: string | null,
   original: string | null,
   demo: boolean,
+  languageCode: string,
 ): Promise<FormatResult> {
   if (field.kind === "locked") return { value: null };
   const kind = field.kind;
@@ -27,6 +28,7 @@ export async function formatAnswer(
       body: JSON.stringify({
         system: chatSystemPrompt(kind),
         user: chatUserMessage(english, original),
+        language_code: languageCode,
       }),
     });
     if (!res.ok) {

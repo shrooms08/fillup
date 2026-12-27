@@ -4,7 +4,8 @@
 // chat step, reads it back, and keeps it only after a tap on "Yes".
 import { useEffect, useReducer, useRef, useState } from "react";
 import "./fill.css";
-import { DEFAULT_TTS_LANGUAGE, MAX_BROWSER_SECONDS } from "../../lib/sarvam-config";
+import { MAX_BROWSER_SECONDS } from "../../lib/sarvam-config";
+import type { LanguageOption } from "../../lib/languages";
 import { SAMPLE_FIELDS, ASKED_FIELDS, SAMPLE_FORM_TITLE } from "../../lib/sample-form";
 import { flowReducer, initialFlow, type FlowState } from "../../lib/fill-flow";
 import { detectCommand } from "../../lib/voice-command";
@@ -21,7 +22,7 @@ type Heard = { original: string | null; english: string | null };
 
 const TYPE_SPEED_MS = 60;
 
-export default function FillScreen() {
+export default function FillScreen({ language }: { language: LanguageOption }) {
   const [state, dispatch] = useReducer(flowReducer, undefined, initialFlow);
   const stateRef = useRef<FlowState>(state);
   const [speak, setSpeak] = useState<{ status: SpeakStatus; demo: boolean }>({ status: "loading", demo: false });
@@ -94,7 +95,7 @@ export default function FillScreen() {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, language_code: DEFAULT_TTS_LANGUAGE }),
+        body: JSON.stringify({ text, language_code: language.sarvamCode }),
       });
       if (!res.ok) throw new Error("tts failed");
       const data = (await res.json()) as TtsReply;
@@ -166,6 +167,7 @@ export default function FillScreen() {
     setMic("working");
     const form = new FormData();
     form.append("file", new File([blob], `answer.${fileExtensionFor(type)}`, { type }));
+    form.append("language_code", language.sarvamCode);
     try {
       const res = await fetch("/api/stt", { method: "POST", body: form });
       const data = (await res.json()) as SttReply;
@@ -201,7 +203,7 @@ export default function FillScreen() {
       return;
     }
     dispatch({ type: "working" });
-    const result = await formatAnswer(field, english ?? null, original ?? null, demo);
+    const result = await formatAnswer(field, english ?? null, original ?? null, demo, language.sarvamCode);
     setHeardValue(result.value);
     dispatch({ type: "heard", value: result.value, notice: result.notice });
   }
@@ -253,10 +255,11 @@ export default function FillScreen() {
     <main className="container fill-page">
       <header className="fill-top">
         <div className="row">
-          <span className="badge badge-accent">Hindi</span>
+          <span className="badge badge-accent" lang={language.sarvamCode.slice(0, 2)}>{language.name}</span>
           {heardDemo || speak.demo ? <span className="badge">Demo data</span> : null}
         </div>
         <h1 className="fill-title">{SAMPLE_FORM_TITLE}</h1>
+        <a className="btn btn-ghost fill-back" href="/">Back to start</a>
       </header>
 
       <div className="fill-grid">

@@ -4,6 +4,7 @@
 //          does not measure its length; Sarvam refuses recordings over 30 seconds
 //          and that refusal is shown as "That was too long, please try a shorter answer."
 //   mode   "transcribe" (original language), "translate" (English), or left out for both
+//   language_code  "hi-IN" (or another xx-IN code); left out means Sarvam detects it
 import { NextResponse } from "next/server";
 import { getSarvamClient } from "../../../lib/sarvam-server";
 import { SARVAM_MODELS, MAX_UPLOAD_BYTES } from "../../../lib/sarvam-config";
@@ -51,6 +52,13 @@ export async function POST(request: Request) {
   const wantOriginal = modeField !== "translate";
   const wantEnglish = modeField !== "transcribe";
 
+  // The language the person speaks, e.g. "hi-IN". Left out: Sarvam detects it.
+  const languageField = form.get("language_code");
+  const languageCode = typeof languageField === "string" && languageField ? languageField : "unknown";
+  if (languageCode !== "unknown" && !/^[a-z]{2}-IN$/.test(languageCode)) {
+    return fail(400, "language_code must look like 'hi-IN'.");
+  }
+
   const client = getSarvamClient();
   if (!client) {
     // No key: return made-up demo text, clearly labelled.
@@ -59,12 +67,18 @@ export async function POST(request: Request) {
       label: DEMO_LABEL,
       original: wantOriginal ? DEMO_ANSWER_HI : null,
       english: wantEnglish ? DEMO_ANSWER_EN : null,
-      language_code: "hi-IN",
+      language_code: languageCode,
       model: SARVAM_MODELS.stt,
     });
   }
 
-  const outcome = await transcribeAnswer(client, { bytes, format, wantOriginal, wantEnglish });
+  const outcome = await transcribeAnswer(client, {
+    bytes,
+    format,
+    wantOriginal,
+    wantEnglish,
+    languageCode,
+  });
   if (!outcome.ok) {
     return fail(outcome.status, outcome.message);
   }

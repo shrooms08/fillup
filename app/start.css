@@ -1,0 +1,112 @@
+/* Start screen styles. Built on the theme tokens in theme/grayham-theme.css. */
+/* Devanagari (Hindi), Tamil and Bengali fonts for the native language names. */
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;600&family=Noto+Sans+Tamil:wght@500;600&family=Noto+Sans+Bengali:wght@500;600&display=swap");
+
+.start-page {
+  padding-top: var(--space-10);
+  padding-bottom: var(--space-16);
+  display: grid;
+  gap: var(--space-6);
+}
+
+.start-top { display: flex; flex-direction: column; gap: var(--space-3); }
+.start-title { font-size: var(--text-2xl); margin: 0; }
+@media (min-width: 640px) {
+  .start-title { font-size: var(--text-3xl); }
+}
+.start-lede { color: var(--color-text-2); margin: 0; max-width: 52ch; }
+
+.start-card { display: grid; gap: var(--space-5); }
+.start-card > .label { margin: 0; }
+
+/* Language picker: a radio group of tiles. Each tile is a real button. */
+.lang-grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.lang-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: 96px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  text-align: left;
+}
+.lang-option:hover:not(:disabled) { border-color: var(--color-text-3); background: var(--color-surface-2); }
+.lang-option-selected,
+.lang-option-selected:hover {
+  border: 2px solid var(--color-accent);
+  padding: calc(var(--space-4) - 1px);
+  box-shadow: var(--shadow-md);
+}
+.lang-option:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  color: var(--color-text-2);
+  border-style: dashed;
+}
+.lang-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.lang-native {
+  font-family: 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Bengali', var(--font-sans), sans-serif;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.lang-native[lang="ta"] { font-family: 'Noto Sans Tamil', var(--font-sans), sans-serif; }
+.lang-native[lang="bn"] { font-family: 'Noto Sans Bengali', var(--font-sans), sans-serif; }
+.lang-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--color-text-2);
+}
+.lang-state {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--color-accent);
+  margin-top: auto;
+}
+
+/* Form picker: one row per form. The sample is live; the PDF upload is coming soon. */
+.form-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+.form-option-soon { opacity: 1; }
+.form-option-text { flex: 1 1 220px; min-width: 0; }
+.form-option-text .hint { margin: var(--space-1) 0 0; }
+.form-title { font-size: var(--text-lg); margin: 0; }
+.form-option .btn { flex: 0 0 auto; }
+
+.start-foot { margin: 0; }
+
+/* Phones: one language per row, so the picker reads as a list. */
+@media (max-width: 479px) {
+  .lang-grid { grid-template-columns: minmax(0, 1fr); }
+  .lang-option {
+    min-height: 64px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    justify-items: start;
+    text-align: left;
+  }
+  .lang-option > .badge, .lang-option > .lang-state { justify-self: end; }
+  .lang-option-selected, .lang-option-selected:hover { padding: calc(var(--space-4) - 1px); }
+  .lang-state { margin-top: 0; }
+}
