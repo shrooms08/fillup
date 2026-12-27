@@ -1,0 +1,17 @@
+/* The Edit box. Built on the theme tokens in theme/grayham-theme.css. */
+
+.answer-editor {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+.answer-editor .label { margin: 0; }
+.answer-editor .hint { margin: 0; }
+.answer-editor .notice { margin: 0; }
+.answer-editor-input { width: 100%; min-width: 0; }
+.answer-editor .controls { justify-content: flex-start; margin-top: var(--space-2); }

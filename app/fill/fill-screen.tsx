@@ -24,7 +24,10 @@ import {
   needsNewRecording,
 } from "../../lib/mic-errors";
 import { formatAnswer } from "./format-answer";
+import { speakableValue } from "./speakable";
+import AnswerEditor from "./answer-editor";
 import CheckPanel from "./check-panel";
+import { isBlockedPlayback } from "../../lib/playback";
 
 type SpeakStatus = "loading" | "playing" | "tap" | "done" | "error";
 type MicStatus = "idle" | "recording" | "working";
@@ -50,6 +53,8 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
   const [typed, setTyped] = useState("");
   // Boxes confirmed on the Check step. Changing a box clears its confirmation.
   const [confirmed, setConfirmed] = useState<Record<string, true>>({});
+  // The Edit box on the confirm row is open.
+  const [editing, setEditing] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastReplayRef = useRef(-1);
@@ -82,12 +87,15 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     lastReplayRef.current = state.replay;
     const field = ASKED_FIELDS[state.index];
     if (state.phase === "finished" || !field) return;
-    const text =
-      state.phase === "confirm" && state.pending ? readbackLineHi(field, state.pending) : field.question_hi;
-    void speakLine(text);
-    // speakLine only uses refs and setters, so it is safe to leave out.
+    void speakPrompt(state.replay, field, state.phase === "confirm" ? state.pending : null);
+    // speakPrompt only uses refs and setters, so it is safe to leave out.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.replay]);
+
+  // Close the Edit box whenever the question moves on or is asked again.
+  useEffect(() => {
+    setEditing(false);
+  }, [state.index, state.phase, state.replay]);
 
   // Type the pending answer into the highlighted box.
   useEffect(() => {
@@ -144,12 +152,26 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
       await audio.play();
     } catch (err) {
       // Phones block sound until the user taps. Keep the audio and offer a tap.
-      if (audioRef.current && err instanceof DOMException && err.name === "NotAllowedError") {
+      if (audioRef.current && isBlockedPlayback(err)) {
         setSpeak((s) => ({ status: "tap", demo: s.demo }));
       } else {
         setSpeak({ status: "error", demo: false });
       }
     }
+  }
+
+  // Speaks the question, or the read-back of a pending answer. The read-back is first
+  // written in spoken Hindi (sarvam-105b); if that fails, the answer is read as it is.
+  async function speakPrompt(replay: number, field: SampleField, pending: string | null) {
+    if (!pending) {
+      await speakLine(field.question_hi);
+      return;
+    }
+    setSpeak({ status: "loading", demo: false });
+    const spoken = await speakableValue(field, pending, language.sarvamCode);
+    // Another prompt was asked for while this one was being prepared: let that one speak.
+    if (stateRef.current.replay !== replay) return;
+    await speakLine(readbackLineHi(field, pending, spoken));
   }
 
   // "Hear it again": plays the saved audio on tap (phones need a tap), else asks again.
@@ -305,6 +327,18 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
     setConfirmed((c) => ({ ...c, [id]: true }));
   }
 
+  // "Edit" on the Check step: the typed fix is kept, but it needs a new confirm.
+  function editAnswer(id: string, value: string) {
+    setConfirmed((c) => {
+      const next = { ...c };
+      delete next[id];
+      return next;
+    });
+    setHeard(null);
+    setHeardValue(null);
+    send({ type: "edit", id, value });
+  }
+
   // "Change it" on the Check step: ask this one box again, and forget its confirmation.
   function changeAnswer(id: string) {
     setConfirmed((c) => {
@@ -403,6 +437,7 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
             confirmed={confirmed}
             onConfirm={confirmAnswer}
             onChange={changeAnswer}
+            onEdit={editAnswer}
           />
         ) : (
         <section className="card mic-card" aria-labelledby="question-heading">
@@ -422,7 +457,11 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
             {speakLineText}
             {speak.demo ? " Demo data: no Sarvam key, so this is a tone, not speech." : ""}
           </p>
-          {speak.status === "tap" || speak.status === "done" || speak.status === "error" ? (
+          {speak.status === "tap" ? (
+            <button type="button" className="btn btn-primary" onClick={hearAgain}>
+              Tap to hear it
+            </button>
+          ) : speak.status === "done" || speak.status === "error" ? (
             <button type="button" className="btn btn-ghost" onClick={hearAgain}>
               Hear the question again
             </button>
@@ -454,14 +493,30 @@ export default function FillScreen({ language }: { language: LanguageOption }) {
               <p className="confirm-text">
                 Is this right? <span lang="hi" className="confirm-value">{state.pending}</span>
               </p>
-              <div className="controls">
-                <button type="button" className="btn btn-primary" onClick={() => send({ type: "confirm" })}>
-                  Yes, that&apos;s right
-                </button>
-                <button type="button" className="btn btn-ghost" onClick={() => send({ type: "change" })}>
-                  Change it
-                </button>
-              </div>
+              {editing && active ? (
+                <AnswerEditor
+                  kind={active.kind}
+                  label={active.label}
+                  initial={state.pending}
+                  onSave={(value) => {
+                    setEditing(false);
+                    send({ type: "edit-pending", value });
+                  }}
+                  onCancel={() => setEditing(false)}
+                />
+              ) : (
+                <div className="controls">
+                  <button type="button" className="btn btn-primary" onClick={() => send({ type: "confirm" })}>
+                    Yes, that&apos;s right
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => send({ type: "change" })}>
+                    Change it
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+                    Edit
+                  </button>
+                </div>
+              )}
             </div>
           ) : null}
 

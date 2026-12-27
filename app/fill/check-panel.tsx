@@ -5,7 +5,10 @@ import { DEFAULT_TTS_LANGUAGE } from "../../lib/sarvam-config";
 import { ASKED_FIELDS, SAMPLE_FIELDS, type SampleField } from "../../lib/sample-form";
 import type { Entry } from "../../lib/fill-flow";
 import { allConfirmed, checkLineHi, unconfirmedIds } from "../../lib/check-state";
+import { isBlockedPlayback } from "../../lib/playback";
 import { downloadFilledPdf } from "./download-pdf";
+import { speakableValue } from "./speakable";
+import AnswerEditor from "./answer-editor";
 import "./check.css";
 
 type TtsReply = { demo: boolean; audio_base64: string; mime_type: string };
@@ -16,11 +19,15 @@ type Props = {
   confirmed: Record<string, true>;
   onConfirm: (id: string) => void;
   onChange: (id: string) => void;
+  onEdit: (id: string, value: string) => void;
 };
 
-export default function CheckPanel({ entries, confirmed, onConfirm, onChange }: Props) {
+export default function CheckPanel({ entries, confirmed, onConfirm, onChange, onEdit }: Props) {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playNote, setPlayNote] = useState<string | null>(null);
+  // A row whose read-back the browser blocked: its "Tap to hear it" button.
+  const [tapId, setTapId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
   const [demo, setDemo] = useState(false);
   const [download, setDownload] = useState<DownloadStatus>("idle");
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -35,14 +42,21 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange }: 
   const total = ASKED_FIELDS.length;
 
   async function play(field: SampleField) {
+    const entry = entries[field.id];
     setPlayNote(null);
+    setTapId(null);
     setPlayingId(field.id);
     try {
+      // The Hindi-script version for sound (falls back to the answer as it is).
+      const spoken =
+        entry?.status === "filled" && entry.value
+          ? await speakableValue(field, entry.value, DEFAULT_TTS_LANGUAGE)
+          : undefined;
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: checkLineHi(field, entries[field.id]),
+          text: checkLineHi(field, entry, spoken),
           language_code: DEFAULT_TTS_LANGUAGE,
         }),
       });
@@ -55,10 +69,29 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange }: 
       setDemo(data.demo);
       await audio.play();
       if (data.demo) setPlayNote("Demo data: no Sarvam key, so this is a tone, not speech.");
-    } catch {
+    } catch (err) {
+      setPlayingId(null);
+      // The sound is loaded; the phone only needs one tap to play it.
+      if (audioRef.current && isBlockedPlayback(err)) {
+        setTapId(field.id);
+        setPlayNote("Your phone blocked the sound. Tap \"Tap to hear it\" to play it.");
+      } else {
+        setPlayNote("The read-back could not be played. Read the answer on the screen.");
+      }
+    }
+  }
+
+  // Plays the audio already loaded for the row (after the phone blocked it).
+  function tapToHear(id: string) {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setTapId(null);
+    setPlayNote(null);
+    setPlayingId(id);
+    audio.play().catch(() => {
       setPlayingId(null);
       setPlayNote("The read-back could not be played. Read the answer on the screen.");
-    }
+    });
   }
 
   async function onDownload() {
@@ -109,25 +142,51 @@ export default function CheckPanel({ entries, confirmed, onConfirm, onChange }: 
                 </span>
               </div>
               <p className="check-value">{shown}</p>
-              <div className="check-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => void play(field)}
-                  disabled={playingId !== null}
-                  aria-label={`Play the read-back for ${field.label}`}
-                >
-                  {playingId === field.id ? "Playing…" : "Play"}
-                </button>
-                <button type="button" className="btn btn-ghost" onClick={() => onChange(field.id)}>
-                  Change it
-                </button>
-                {isConfirmed ? null : (
-                  <button type="button" className="btn btn-primary" onClick={() => onConfirm(field.id)}>
-                    Yes, correct
+              {editId === field.id ? (
+                <AnswerEditor
+                  kind={field.kind}
+                  label={field.label}
+                  initial={isFilled ? entry.value : ""}
+                  onSave={(value) => {
+                    setEditId(null);
+                    onEdit(field.id, value);
+                  }}
+                  onCancel={() => setEditId(null)}
+                />
+              ) : (
+                <div className="check-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void play(field)}
+                    disabled={playingId !== null}
+                    aria-label={`Play the read-back for ${field.label}`}
+                  >
+                    {playingId === field.id ? "Playing…" : "Play"}
                   </button>
-                )}
-              </div>
+                  {tapId === field.id ? (
+                    <button type="button" className="btn btn-primary" onClick={() => tapToHear(field.id)}>
+                      Tap to hear it
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-ghost" onClick={() => onChange(field.id)}>
+                    Change it
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setEditId(field.id)}
+                    aria-label={`Edit the answer for ${field.label}`}
+                  >
+                    Edit
+                  </button>
+                  {isConfirmed ? null : (
+                    <button type="button" className="btn btn-primary" onClick={() => onConfirm(field.id)}>
+                      Yes, correct
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

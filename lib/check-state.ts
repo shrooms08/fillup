@@ -13,9 +13,10 @@ export function allConfirmed(entries: Record<string, Entry>, confirmed: Record<s
 }
 
 // The Hindi sentence read back for one answer on the Check step.
-export function checkLineHi(field: SampleField, entry: Entry | undefined): string {
+// `spoken` is the Hindi-script version of the value for sound (the form keeps the English).
+export function checkLineHi(field: SampleField, entry: Entry | undefined, spoken?: string): string {
   if (!entry || entry.status !== "filled" || !entry.value) {
     return `आपका ${field.label_hi} खाली छोड़ा गया है।`;
   }
-  return `आपका ${field.label_hi}: ${entry.value}।`;
+  return `आपका ${field.label_hi}: ${spoken ?? entry.value}।`;
 }

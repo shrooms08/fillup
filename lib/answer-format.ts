@@ -106,6 +106,7 @@ export function localFormat(kind: Kind, english: string): string | null {
 }
 
 // The sentence read back in Hindi, with the value, before the person says yes.
-export function readbackLineHi(field: SampleField, value: string): string {
-  return `आपका ${field.label_hi}: ${value}। क्या यह सही है?`;
+// `spoken` is the Hindi-script version of the value for sound; without it the value is read as it is.
+export function readbackLineHi(field: SampleField, value: string, spoken?: string): string {
+  return `आपका ${field.label_hi}: ${spoken ?? value}। क्या यह सही है?`;
 }
