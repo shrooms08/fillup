@@ -77,7 +77,7 @@
   margin-top: auto;
 }
 
-/* Form picker: one row per form. The sample is live; the PDF upload is coming soon. */
+/* Form picker: one row per form. The sample is live; the PDF upload checks the tested form. */
 .form-option {
   display: flex;
   flex-wrap: wrap;
@@ -87,9 +87,8 @@
   padding-top: var(--space-5);
   border-top: 1px solid var(--color-border);
 }
-.form-option-soon { opacity: 1; }
-.form-option-text { flex: 1 1 220px; min-width: 0; }
 .form-option-text .hint { margin: var(--space-1) 0 0; }
+.start-sample-link { margin-top: var(--space-2); }
 .form-title { font-size: var(--text-lg); margin: 0; }
 .form-option .btn { flex: 0 0 auto; }
 

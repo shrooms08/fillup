@@ -5,6 +5,7 @@ import { useState } from "react";
 import "./start.css";
 import { LANGUAGES, languageFromParam, type LanguageId } from "../lib/languages";
 import { SAMPLE_FORM_TITLE } from "../lib/sample-form";
+import PdfUpload from "./pdf-upload";
 
 export default function StartScreen() {
   const [chosen, setChosen] = useState<LanguageId>(languageFromParam(null).id);
@@ -68,12 +69,17 @@ export default function StartScreen() {
             Start in {language.name}
           </a>
         </div>
-        <div className="form-option form-option-soon">
+        <div className="form-option">
           <div className="form-option-text">
             <h2 className="form-title">Your own fillable PDF</h2>
-            <p className="hint">Upload a fillable PDF. Not in this demo.</p>
+            <p className="hint">
+              Only the tested form works for now. Scanned or non-fillable PDFs are not supported.
+            </p>
+            <p className="hint start-sample-link">
+              Want to try it? <a href="/forms/sample-job-application.pdf" download>Download the tested sample PDF</a>, then choose it here.
+            </p>
           </div>
-          <span className="badge">Coming soon</span>
+          <PdfUpload languageId={language.id} />
         </div>
       </section>
 

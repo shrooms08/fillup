@@ -1,4 +1,4 @@
-> **Unfinished.** 5 of 8 tasks are done. The build stopped at: task 6, "Support one pre-tested fillable PDF upload". Some parts may not work yet.
+> **Unfinished.** 6 of 8 tasks are done. The build stopped at: task 7, "Harden mobile microphone use and error states". Some parts may not work yet.
 
 # Fillup say
 
