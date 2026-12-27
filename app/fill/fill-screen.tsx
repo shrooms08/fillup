@@ -324,10 +324,10 @@ export default function FillScreen() {
             </>
           )}
           <p className="status" role="status">
-            {state.phase === "finished" ? "All questions are done. Check the answers on the right." : speakLineText}
+            {speakLineText}
             {speak.demo ? " Demo data: no Sarvam key, so this is a tone, not speech." : ""}
           </p>
-          {state.phase !== "finished" && (speak.status === "tap" || speak.status === "done" || speak.status === "error") ? (
+          {speak.status === "tap" || speak.status === "done" || speak.status === "error" ? (
             <button type="button" className="btn btn-ghost" onClick={hearAgain}>
               Hear the question again
             </button>
